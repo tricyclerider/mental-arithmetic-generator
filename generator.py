@@ -150,3 +150,109 @@ def generate_problems(params):
 
     # Trim if we generated more than needed (shouldn't happen, but safety)
     return all_problems[: params["total_count"]]
+
+
+# ── Vertical (笔算) ────────────────────────────────────────
+
+def _digits_range(n):
+    """Return (10**n_min, 10**n_max - 1) for digit count."""
+    return 10 ** (n - 1), 10**n - 1
+
+
+def _no_carry_add(a, b):
+    """Check if a + b has no carry at any digit position."""
+    while a > 0 or b > 0:
+        if (a % 10) + (b % 10) >= 10:
+            return False
+        a //= 10
+        b //= 10
+    return True
+
+
+def _no_borrow_sub(a, b):
+    """Check if a - b has no borrow at any digit position."""
+    while a > 0 or b > 0:
+        if (a % 10) < (b % 10):
+            return False
+        a //= 10
+        b //= 10
+    return True
+
+
+def _generate_vertical_add(count, min_digits, max_digits, allow_carry):
+    candidates = []
+    seen = set()
+
+    for nd in range(min_digits, max_digits + 1):
+        lo, hi = _digits_range(nd)
+        for a in range(lo, hi + 1):
+            for b in range(lo, hi + 1):
+                key = (a, "+", b)
+                if key in seen:
+                    continue
+                if not allow_carry and not _no_carry_add(a, b):
+                    continue
+                seen.add(key)
+                candidates.append({"a": a, "op": "+", "b": b, "answer": a + b})
+
+    if len(candidates) < count:
+        count = len(candidates)
+    return random.sample(candidates, count)
+
+
+def _generate_vertical_sub(count, min_digits, max_digits, allow_borrow):
+    candidates = []
+    seen = set()
+
+    for nd in range(min_digits, max_digits + 1):
+        lo, hi = _digits_range(nd)
+        for a in range(lo, hi + 1):
+            for b in range(lo, hi + 1):
+                if a < b:
+                    continue
+                key = (a, "-", b)
+                if key in seen:
+                    continue
+                if not allow_borrow and not _no_borrow_sub(a, b):
+                    continue
+                seen.add(key)
+                candidates.append({"a": a, "op": "-", "b": b, "answer": a - b})
+
+    if len(candidates) < count:
+        count = len(candidates)
+    return random.sample(candidates, count)
+
+
+def generate_vertical_problems(params):
+    """Generate multi-digit vertical calculation problems.
+
+    params keys:
+        add_enabled, sub_enabled: bool
+        min_digits, max_digits: int (2-4)
+        add_carry, sub_borrow: bool
+        total_count: int
+    """
+    enabled = []
+    if params.get("add_enabled"):
+        enabled.append("add")
+    if params.get("sub_enabled"):
+        enabled.append("sub")
+    if not enabled:
+        return []
+
+    dist = _distribute_counts(params["total_count"], enabled)
+    min_d = params.get("min_digits", 2)
+    max_d = params.get("max_digits", 4)
+
+    all_problems = []
+    if "add" in dist:
+        all_problems.extend(
+            _generate_vertical_add(dist["add"], min_d, max_d, params.get("add_carry", True))
+        )
+    if "sub" in dist:
+        all_problems.extend(
+            _generate_vertical_sub(dist["sub"], min_d, max_d, params.get("sub_borrow", True))
+        )
+
+    random.shuffle(all_problems)
+    return all_problems[: params["total_count"]]

@@ -7,34 +7,25 @@ import config
 import generator
 import docx_writer
 
-# Preset definitions
-PRESETS = {
+ORAL_PRESETS = {
     "easy": {
-        "add_min": 1,
-        "add_max": 10,
-        "add_carry": False,
-        "sub_min": 1,
-        "sub_max": 10,
-        "sub_borrow": False,
-        "mul_a_min": 1,
-        "mul_a_max": 5,
-        "mul_b_min": 1,
-        "mul_b_max": 5,
+        "add_min": 1, "add_max": 10, "add_carry": False,
+        "sub_min": 1, "sub_max": 10, "sub_borrow": False,
+        "mul_a_min": 1, "mul_a_max": 5, "mul_b_min": 1, "mul_b_max": 5,
         "total_count": 100,
     },
     "medium": {
-        "add_min": 1,
-        "add_max": 20,
-        "add_carry": True,
-        "sub_min": 1,
-        "sub_max": 20,
-        "sub_borrow": True,
-        "mul_a_min": 1,
-        "mul_a_max": 9,
-        "mul_b_min": 1,
-        "mul_b_max": 9,
+        "add_min": 1, "add_max": 20, "add_carry": True,
+        "sub_min": 1, "sub_max": 20, "sub_borrow": True,
+        "mul_a_min": 1, "mul_a_max": 9, "mul_b_min": 1, "mul_b_max": 9,
         "total_count": 100,
     },
+}
+
+VERTICAL_PRESETS = {
+    "digits2": {"min_digits": 2, "max_digits": 2, "add_carry": False, "sub_borrow": False, "total_count": 32},
+    "digits3": {"min_digits": 3, "max_digits": 3, "add_carry": True, "sub_borrow": True, "total_count": 32},
+    "digits4": {"min_digits": 4, "max_digits": 4, "add_carry": True, "sub_borrow": True, "total_count": 32},
 }
 
 
@@ -45,266 +36,414 @@ class App:
         self.root.geometry("540x680")
         self.root.resizable(True, True)
 
-        # Load saved params
-        self.last_params = config.load_last_params()
+        self._updating = False
         self.count = config.get_count()
         self.output_dir = tk.StringVar(value=config.get_output_dir())
 
-        # --- Variables ---
-        self.difficulty = tk.StringVar(value=self.last_params.get("difficulty", "medium"))
-        self.add_enabled = tk.BooleanVar(value=self.last_params.get("add_enabled", True))
-        self.sub_enabled = tk.BooleanVar(value=self.last_params.get("sub_enabled", True))
-        self.mul_enabled = tk.BooleanVar(value=self.last_params.get("mul_enabled", False))
-        self.add_min = tk.IntVar(value=self.last_params.get("add_min", 1))
-        self.add_max = tk.IntVar(value=self.last_params.get("add_max", 20))
-        self.add_carry = tk.BooleanVar(value=self.last_params.get("add_carry", True))
-        self.sub_min = tk.IntVar(value=self.last_params.get("sub_min", 1))
-        self.sub_max = tk.IntVar(value=self.last_params.get("sub_max", 20))
-        self.sub_borrow = tk.BooleanVar(value=self.last_params.get("sub_borrow", True))
-        self.mul_a_min = tk.IntVar(value=self.last_params.get("mul_a_min", 1))
-        self.mul_a_max = tk.IntVar(value=self.last_params.get("mul_a_max", 9))
-        self.mul_b_min = tk.IntVar(value=self.last_params.get("mul_b_min", 1))
-        self.mul_b_max = tk.IntVar(value=self.last_params.get("mul_b_max", 9))
-        self.total_count = tk.IntVar(value=self.last_params.get("total_count", 100))
-        self.preview_vars = [tk.StringVar() for _ in range(10)]
+        # ── Build Notebook ──
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
-        # Track whether we're programmatically updating (to avoid recursion in traces)
-        self._updating = False
+        self.oral_tab = ttk.Frame(self.notebook)
+        self.vertical_tab = ttk.Frame(self.notebook)
+        self.notebook.add(self.oral_tab, text="口算练习")
+        self.notebook.add(self.vertical_tab, text="笔算练习")
 
-        self._build_ui()
+        self._build_oral_tab()
+        self._build_vertical_tab()
 
-        # Apply initial preset state
-        self._on_difficulty_change()
+        # Restore last mode
+        last_mode = config.get_last_mode()
+        if last_mode == "vertical":
+            self.notebook.select(self.vertical_tab)
+        else:
+            self.notebook.select(self.oral_tab)
 
-        # Set up traces for auto-preview
-        self._setup_traces()
-        self._refresh_preview()
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_change)
+        self._on_tab_change()
 
-    # ── Build UI ──────────────────────────────────────────
+    # ══════════════════════════════════════════════════════════
+    #  Oral Tab
+    # ══════════════════════════════════════════════════════════
 
-    def _build_ui(self):
-        main = ttk.Frame(self.root, padding=10)
+    def _build_oral_tab(self):
+        main = ttk.Frame(self.oral_tab, padding=10)
         main.pack(fill=tk.BOTH, expand=True)
 
-        # -- Difficulty Preset --
-        preset_frame = ttk.LabelFrame(main, text="难度预设", padding=8)
-        preset_frame.pack(fill=tk.X, pady=(0, 8))
-        ttk.Radiobutton(preset_frame, text="简单 (10以内)", variable=self.difficulty, value="easy", command=self._on_difficulty_change).pack(anchor=tk.W)
-        ttk.Radiobutton(preset_frame, text="中等 (20以内)", variable=self.difficulty, value="medium", command=self._on_difficulty_change).pack(anchor=tk.W)
-        ttk.Radiobutton(preset_frame, text="自定义", variable=self.difficulty, value="custom", command=self._on_difficulty_change).pack(anchor=tk.W)
+        # Load params
+        p = config.load_oral_params()
 
-        # -- Problem Types --
-        type_frame = ttk.LabelFrame(main, text="题型选择", padding=8)
-        type_frame.pack(fill=tk.X, pady=(0, 8))
-        ttk.Checkbutton(type_frame, text="加法", variable=self.add_enabled).pack(side=tk.LEFT, padx=(0, 20))
-        ttk.Checkbutton(type_frame, text="减法", variable=self.sub_enabled).pack(side=tk.LEFT, padx=(0, 20))
-        ttk.Checkbutton(type_frame, text="乘法", variable=self.mul_enabled).pack(side=tk.LEFT)
+        # -- Vars --
+        self.oral_diff = tk.StringVar(value=p.get("difficulty", "medium"))
+        self.oral_add_en = tk.BooleanVar(value=p.get("add_enabled", True))
+        self.oral_sub_en = tk.BooleanVar(value=p.get("sub_enabled", True))
+        self.oral_mul_en = tk.BooleanVar(value=p.get("mul_enabled", False))
+        self.oral_add_min = tk.IntVar(value=p.get("add_min", 1))
+        self.oral_add_max = tk.IntVar(value=p.get("add_max", 20))
+        self.oral_add_carry = tk.BooleanVar(value=p.get("add_carry", True))
+        self.oral_sub_min = tk.IntVar(value=p.get("sub_min", 1))
+        self.oral_sub_max = tk.IntVar(value=p.get("sub_max", 20))
+        self.oral_sub_borrow = tk.BooleanVar(value=p.get("sub_borrow", True))
+        self.oral_mul_a_min = tk.IntVar(value=p.get("mul_a_min", 1))
+        self.oral_mul_a_max = tk.IntVar(value=p.get("mul_a_max", 9))
+        self.oral_mul_b_min = tk.IntVar(value=p.get("mul_b_min", 1))
+        self.oral_mul_b_max = tk.IntVar(value=p.get("mul_b_max", 9))
+        self.oral_total = tk.IntVar(value=p.get("total_count", 100))
+        self.oral_preview = [tk.StringVar() for _ in range(10)]
 
-        # -- Custom Params --
-        self.custom_frame = ttk.LabelFrame(main, text="自定义参数", padding=8)
-        self.custom_frame.pack(fill=tk.X, pady=(0, 8))
+        # -- Difficulty --
+        pf = ttk.LabelFrame(main, text="难度预设", padding=8)
+        pf.pack(fill=tk.X, pady=(0, 8))
+        ttk.Radiobutton(pf, text="简单 (10以内)", variable=self.oral_diff, value="easy", command=self._on_oral_diff).pack(anchor=tk.W)
+        ttk.Radiobutton(pf, text="中等 (20以内)", variable=self.oral_diff, value="medium", command=self._on_oral_diff).pack(anchor=tk.W)
+        ttk.Radiobutton(pf, text="自定义", variable=self.oral_diff, value="custom", command=self._on_oral_diff).pack(anchor=tk.W)
 
-        # Addition row
-        add_row = ttk.Frame(self.custom_frame)
-        add_row.pack(fill=tk.X, pady=2)
-        ttk.Label(add_row, text="加法范围:", width=10).pack(side=tk.LEFT)
-        self.add_min_spin = ttk.Spinbox(add_row, textvariable=self.add_min, from_=1, to=999, width=5)
-        self.add_min_spin.pack(side=tk.LEFT)
-        ttk.Label(add_row, text=" ~ ").pack(side=tk.LEFT)
-        self.add_max_spin = ttk.Spinbox(add_row, textvariable=self.add_max, from_=1, to=999, width=5)
-        self.add_max_spin.pack(side=tk.LEFT)
-        self.add_carry_cb = ttk.Checkbutton(add_row, text="允许进位", variable=self.add_carry)
-        self.add_carry_cb.pack(side=tk.LEFT, padx=(15, 0))
+        # -- Types --
+        tf = ttk.LabelFrame(main, text="题型选择", padding=8)
+        tf.pack(fill=tk.X, pady=(0, 8))
+        ttk.Checkbutton(tf, text="加法", variable=self.oral_add_en).pack(side=tk.LEFT, padx=(0, 20))
+        ttk.Checkbutton(tf, text="减法", variable=self.oral_sub_en).pack(side=tk.LEFT, padx=(0, 20))
+        ttk.Checkbutton(tf, text="乘法", variable=self.oral_mul_en).pack(side=tk.LEFT)
 
-        # Subtraction row
-        sub_row = ttk.Frame(self.custom_frame)
-        sub_row.pack(fill=tk.X, pady=2)
-        ttk.Label(sub_row, text="减法范围:", width=10).pack(side=tk.LEFT)
-        self.sub_min_spin = ttk.Spinbox(sub_row, textvariable=self.sub_min, from_=1, to=999, width=5)
-        self.sub_min_spin.pack(side=tk.LEFT)
-        ttk.Label(sub_row, text=" ~ ").pack(side=tk.LEFT)
-        self.sub_max_spin = ttk.Spinbox(sub_row, textvariable=self.sub_max, from_=1, to=999, width=5)
-        self.sub_max_spin.pack(side=tk.LEFT)
-        self.sub_borrow_cb = ttk.Checkbutton(sub_row, text="允许退位", variable=self.sub_borrow)
-        self.sub_borrow_cb.pack(side=tk.LEFT, padx=(15, 0))
+        # -- Custom params --
+        cf = ttk.LabelFrame(main, text="自定义参数", padding=8)
+        cf.pack(fill=tk.X, pady=(0, 8))
 
-        # Multiplication row
-        mul_row = ttk.Frame(self.custom_frame)
-        mul_row.pack(fill=tk.X, pady=2)
-        ttk.Label(mul_row, text="乘法口诀:", width=10).pack(side=tk.LEFT)
-        self.mul_a_min_spin = ttk.Spinbox(mul_row, textvariable=self.mul_a_min, from_=1, to=9, width=4)
-        self.mul_a_min_spin.pack(side=tk.LEFT)
-        ttk.Label(mul_row, text=" ~ ").pack(side=tk.LEFT)
-        self.mul_a_max_spin = ttk.Spinbox(mul_row, textvariable=self.mul_a_max, from_=1, to=9, width=4)
-        self.mul_a_max_spin.pack(side=tk.LEFT)
-        ttk.Label(mul_row, text=" × ").pack(side=tk.LEFT)
-        self.mul_b_min_spin = ttk.Spinbox(mul_row, textvariable=self.mul_b_min, from_=1, to=9, width=4)
-        self.mul_b_min_spin.pack(side=tk.LEFT)
-        ttk.Label(mul_row, text=" ~ ").pack(side=tk.LEFT)
-        self.mul_b_max_spin = ttk.Spinbox(mul_row, textvariable=self.mul_b_max, from_=1, to=9, width=4)
-        self.mul_b_max_spin.pack(side=tk.LEFT)
+        r1 = ttk.Frame(cf)
+        r1.pack(fill=tk.X, pady=2)
+        ttk.Label(r1, text="加法范围:", width=10).pack(side=tk.LEFT)
+        self.oral_cw = []
+        w = ttk.Spinbox(r1, textvariable=self.oral_add_min, from_=1, to=999, width=5)
+        w.pack(side=tk.LEFT); self.oral_cw.append(w)
+        ttk.Label(r1, text=" ~ ").pack(side=tk.LEFT)
+        w = ttk.Spinbox(r1, textvariable=self.oral_add_max, from_=1, to=999, width=5)
+        w.pack(side=tk.LEFT); self.oral_cw.append(w)
+        w = ttk.Checkbutton(r1, text="允许进位", variable=self.oral_add_carry)
+        w.pack(side=tk.LEFT, padx=(15, 0)); self.oral_cw.append(w)
 
-        # Store custom param widgets for enable/disable
-        self._custom_widgets = [
-            self.add_min_spin, self.add_max_spin, self.add_carry_cb,
-            self.sub_min_spin, self.sub_max_spin, self.sub_borrow_cb,
-            self.mul_a_min_spin, self.mul_a_max_spin, self.mul_b_min_spin, self.mul_b_max_spin,
-        ]
+        r2 = ttk.Frame(cf)
+        r2.pack(fill=tk.X, pady=2)
+        ttk.Label(r2, text="减法范围:", width=10).pack(side=tk.LEFT)
+        w = ttk.Spinbox(r2, textvariable=self.oral_sub_min, from_=1, to=999, width=5)
+        w.pack(side=tk.LEFT); self.oral_cw.append(w)
+        ttk.Label(r2, text=" ~ ").pack(side=tk.LEFT)
+        w = ttk.Spinbox(r2, textvariable=self.oral_sub_max, from_=1, to=999, width=5)
+        w.pack(side=tk.LEFT); self.oral_cw.append(w)
+        w = ttk.Checkbutton(r2, text="允许退位", variable=self.oral_sub_borrow)
+        w.pack(side=tk.LEFT, padx=(15, 0)); self.oral_cw.append(w)
 
-        # -- Output Settings --
-        out_frame = ttk.LabelFrame(main, text="输出设置", padding=8)
-        out_frame.pack(fill=tk.X, pady=(0, 8))
+        r3 = ttk.Frame(cf)
+        r3.pack(fill=tk.X, pady=2)
+        ttk.Label(r3, text="乘法口诀:", width=10).pack(side=tk.LEFT)
+        w = ttk.Spinbox(r3, textvariable=self.oral_mul_a_min, from_=1, to=9, width=4)
+        w.pack(side=tk.LEFT); self.oral_cw.append(w)
+        ttk.Label(r3, text=" ~ ").pack(side=tk.LEFT)
+        w = ttk.Spinbox(r3, textvariable=self.oral_mul_a_max, from_=1, to=9, width=4)
+        w.pack(side=tk.LEFT); self.oral_cw.append(w)
+        ttk.Label(r3, text=" × ").pack(side=tk.LEFT)
+        w = ttk.Spinbox(r3, textvariable=self.oral_mul_b_min, from_=1, to=9, width=4)
+        w.pack(side=tk.LEFT); self.oral_cw.append(w)
+        ttk.Label(r3, text=" ~ ").pack(side=tk.LEFT)
+        w = ttk.Spinbox(r3, textvariable=self.oral_mul_b_max, from_=1, to=9, width=4)
+        w.pack(side=tk.LEFT); self.oral_cw.append(w)
 
-        out_row1 = ttk.Frame(out_frame)
-        out_row1.pack(fill=tk.X, pady=2)
-        ttk.Label(out_row1, text="当前次数:").pack(side=tk.LEFT)
-        self.count_label = ttk.Label(out_row1, text=f"第 {self.count} 次", font=("", 10, "bold"))
-        self.count_label.pack(side=tk.LEFT, padx=(5, 20))
-        ttk.Label(out_row1, text="总题数:").pack(side=tk.LEFT)
-        self.total_spin = ttk.Spinbox(out_row1, textvariable=self.total_count, from_=5, to=500, increment=5, width=6)
-        self.total_spin.pack(side=tk.LEFT)
+        # -- Output --
+        of = ttk.LabelFrame(main, text="输出设置", padding=8)
+        of.pack(fill=tk.X, pady=(0, 8))
+        or1 = ttk.Frame(of)
+        or1.pack(fill=tk.X, pady=2)
+        ttk.Label(or1, text="当前次数:").pack(side=tk.LEFT)
+        self.oral_count_lbl = ttk.Label(or1, text=f"第 {self.count} 次", font=("", 10, "bold"))
+        self.oral_count_lbl.pack(side=tk.LEFT, padx=(5, 20))
+        ttk.Label(or1, text="总题数:").pack(side=tk.LEFT)
+        ttk.Spinbox(or1, textvariable=self.oral_total, from_=5, to=500, increment=5, width=6).pack(side=tk.LEFT)
 
-        out_row2 = ttk.Frame(out_frame)
-        out_row2.pack(fill=tk.X, pady=2)
-        ttk.Label(out_row2, text="保存到:").pack(side=tk.LEFT)
-        ttk.Entry(out_row2, textvariable=self.output_dir).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5)
-        ttk.Button(out_row2, text="浏览...", command=self._browse_dir).pack(side=tk.RIGHT)
+        or2 = ttk.Frame(of)
+        or2.pack(fill=tk.X, pady=2)
+        ttk.Label(or2, text="保存到:").pack(side=tk.LEFT)
+        ttk.Entry(or2, textvariable=self.output_dir).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5)
+        ttk.Button(or2, text="浏览...", command=self._browse_dir).pack(side=tk.RIGHT)
 
         # -- Preview --
-        preview_frame = ttk.LabelFrame(main, text="预览（前10题）", padding=8)
-        preview_frame.pack(fill=tk.X, pady=(0, 10))
-
-        self.preview_grid = ttk.Frame(preview_frame)
-        self.preview_grid.pack()
+        pvf = ttk.LabelFrame(main, text="预览（前10题）", padding=8)
+        pvf.pack(fill=tk.X, pady=(0, 10))
+        grid = ttk.Frame(pvf)
+        grid.pack()
         for i in range(2):
-            row = ttk.Frame(self.preview_grid)
+            row = ttk.Frame(grid)
             row.pack(fill=tk.X, pady=1)
             for j in range(5):
                 idx = i * 5 + j
-                lbl = ttk.Label(row, textvariable=self.preview_vars[idx], width=10, anchor=tk.CENTER, relief=tk.GROOVE)
-                lbl.pack(side=tk.LEFT, padx=1)
+                ttk.Label(row, textvariable=self.oral_preview[idx], width=10, anchor=tk.CENTER, relief=tk.GROOVE).pack(side=tk.LEFT, padx=1)
 
         # -- Buttons --
-        btn_frame = ttk.Frame(main)
-        btn_frame.pack(pady=5)
-        ttk.Button(btn_frame, text="刷新预览", command=self._refresh_preview).pack(side=tk.LEFT, padx=5)
-        ttk.Button(btn_frame, text="生成 Word 文档", command=self._generate).pack(side=tk.LEFT, padx=5)
-        ttk.Button(btn_frame, text="打印", command=self._print).pack(side=tk.LEFT, padx=5)
+        bf = ttk.Frame(main)
+        bf.pack(pady=5)
+        ttk.Button(bf, text="刷新预览", command=self._refresh_preview).pack(side=tk.LEFT, padx=5)
+        ttk.Button(bf, text="生成 Word 文档", command=self._generate).pack(side=tk.LEFT, padx=5)
+        ttk.Button(bf, text="打印", command=self._print).pack(side=tk.LEFT, padx=5)
 
-    # ── Traces ────────────────────────────────────────────
+        # Traces & init
+        self._setup_oral_traces()
+        self._on_oral_diff()
 
-    def _setup_traces(self):
-        """Set up variable traces so any change refreshes preview."""
-        vars_to_trace = [
-            self.difficulty, self.add_enabled, self.sub_enabled, self.mul_enabled,
-            self.add_min, self.add_max, self.add_carry,
-            self.sub_min, self.sub_max, self.sub_borrow,
-            self.mul_a_min, self.mul_a_max, self.mul_b_min, self.mul_b_max,
-            self.total_count,
+    def _setup_oral_traces(self):
+        vars_ = [
+            self.oral_diff, self.oral_add_en, self.oral_sub_en, self.oral_mul_en,
+            self.oral_add_min, self.oral_add_max, self.oral_add_carry,
+            self.oral_sub_min, self.oral_sub_max, self.oral_sub_borrow,
+            self.oral_mul_a_min, self.oral_mul_a_max, self.oral_mul_b_min, self.oral_mul_b_max,
+            self.oral_total,
         ]
-        for var in vars_to_trace:
-            var.trace_add("write", lambda *_: self._on_param_changed())
+        for v in vars_:
+            v.trace_add("write", lambda *_: self._on_oral_param())
 
-    def _on_param_changed(self):
+    def _on_oral_param(self):
         if self._updating:
             return
         self._refresh_preview()
 
-    # ── Difficulty Change ─────────────────────────────────
-
-    def _on_difficulty_change(self):
+    def _on_oral_diff(self):
         self._updating = True
-        diff = self.difficulty.get()
-
-        if diff in PRESETS:
-            p = PRESETS[diff]
-            self.add_min.set(p["add_min"])
-            self.add_max.set(p["add_max"])
-            self.add_carry.set(p["add_carry"])
-            self.sub_min.set(p["sub_min"])
-            self.sub_max.set(p["sub_max"])
-            self.sub_borrow.set(p["sub_borrow"])
-            self.mul_a_min.set(p["mul_a_min"])
-            self.mul_a_max.set(p["mul_a_max"])
-            self.mul_b_min.set(p["mul_b_min"])
-            self.mul_b_max.set(p["mul_b_max"])
-            self.total_count.set(p["total_count"])
-            self._set_custom_enabled(False)
+        d = self.oral_diff.get()
+        if d in ORAL_PRESETS:
+            p = ORAL_PRESETS[d]
+            self.oral_add_min.set(p["add_min"]); self.oral_add_max.set(p["add_max"])
+            self.oral_add_carry.set(p["add_carry"])
+            self.oral_sub_min.set(p["sub_min"]); self.oral_sub_max.set(p["sub_max"])
+            self.oral_sub_borrow.set(p["sub_borrow"])
+            self.oral_mul_a_min.set(p["mul_a_min"]); self.oral_mul_a_max.set(p["mul_a_max"])
+            self.oral_mul_b_min.set(p["mul_b_min"]); self.oral_mul_b_max.set(p["mul_b_max"])
+            self.oral_total.set(p["total_count"])
+            state = "disabled"
         else:
-            self._set_custom_enabled(True)
-
+            state = "normal"
+        for w in self.oral_cw:
+            w.configure(state=state)
         self._updating = False
         self._refresh_preview()
 
-    def _set_custom_enabled(self, enabled):
-        state = "normal" if enabled else "disabled"
-        # Spinboxes in ttk don't fully respect state, so use state+readonly
-        for w in self._custom_widgets:
-            if isinstance(w, ttk.Spinbox):
-                w.configure(state=state)
-            else:
-                w.configure(state=state if enabled else "disabled")
+    # ══════════════════════════════════════════════════════════
+    #  Vertical Tab
+    # ══════════════════════════════════════════════════════════
 
-    # ── Browse ─────────────────────────────────────────────
+    def _build_vertical_tab(self):
+        main = ttk.Frame(self.vertical_tab, padding=10)
+        main.pack(fill=tk.BOTH, expand=True)
 
-    def _browse_dir(self):
-        path = filedialog.askdirectory(initialdir=self.output_dir.get())
-        if path:
-            self.output_dir.set(path)
-            config.save_output_dir(path)
+        p = config.load_vertical_params()
 
-    # ── Preview ────────────────────────────────────────────
+        # -- Vars --
+        self.vert_diff = tk.StringVar(value=p.get("difficulty", "digits3"))
+        self.vert_add_en = tk.BooleanVar(value=p.get("add_enabled", True))
+        self.vert_sub_en = tk.BooleanVar(value=p.get("sub_enabled", True))
+        self.vert_min_digits = tk.IntVar(value=p.get("min_digits", 3))
+        self.vert_max_digits = tk.IntVar(value=p.get("max_digits", 3))
+        self.vert_add_carry = tk.BooleanVar(value=p.get("add_carry", True))
+        self.vert_sub_borrow = tk.BooleanVar(value=p.get("sub_borrow", True))
+        self.vert_total = tk.IntVar(value=p.get("total_count", 32))
+        self.vert_preview = [tk.StringVar() for _ in range(4)]
+
+        # -- Difficulty --
+        pf = ttk.LabelFrame(main, text="难度预设", padding=8)
+        pf.pack(fill=tk.X, pady=(0, 8))
+        ttk.Radiobutton(pf, text="2位数", variable=self.vert_diff, value="digits2", command=self._on_vert_diff).pack(anchor=tk.W)
+        ttk.Radiobutton(pf, text="3位数", variable=self.vert_diff, value="digits3", command=self._on_vert_diff).pack(anchor=tk.W)
+        ttk.Radiobutton(pf, text="4位数", variable=self.vert_diff, value="digits4", command=self._on_vert_diff).pack(anchor=tk.W)
+        ttk.Radiobutton(pf, text="自定义", variable=self.vert_diff, value="custom", command=self._on_vert_diff).pack(anchor=tk.W)
+
+        # -- Types --
+        tf = ttk.LabelFrame(main, text="题型选择", padding=8)
+        tf.pack(fill=tk.X, pady=(0, 8))
+        ttk.Checkbutton(tf, text="加法", variable=self.vert_add_en).pack(side=tk.LEFT, padx=(0, 20))
+        ttk.Checkbutton(tf, text="减法", variable=self.vert_sub_en).pack(side=tk.LEFT)
+
+        # -- Custom params --
+        cf = ttk.LabelFrame(main, text="自定义参数", padding=8)
+        cf.pack(fill=tk.X, pady=(0, 8))
+
+        r1 = ttk.Frame(cf)
+        r1.pack(fill=tk.X, pady=2)
+        ttk.Label(r1, text="位数范围:", width=10).pack(side=tk.LEFT)
+        self.vert_cw = []
+        w = ttk.Spinbox(r1, textvariable=self.vert_min_digits, from_=2, to=4, width=4)
+        w.pack(side=tk.LEFT); self.vert_cw.append(w)
+        ttk.Label(r1, text=" ~ ").pack(side=tk.LEFT)
+        w = ttk.Spinbox(r1, textvariable=self.vert_max_digits, from_=2, to=4, width=4)
+        w.pack(side=tk.LEFT); self.vert_cw.append(w)
+        w = ttk.Checkbutton(r1, text="加法允许进位", variable=self.vert_add_carry)
+        w.pack(side=tk.LEFT, padx=(15, 0)); self.vert_cw.append(w)
+
+        r2 = ttk.Frame(cf)
+        r2.pack(fill=tk.X, pady=2)
+        ttk.Label(r2, text="").pack(side=tk.LEFT)  # spacer
+        w = ttk.Checkbutton(r2, text="减法允许退位", variable=self.vert_sub_borrow)
+        w.pack(side=tk.LEFT, padx=(55, 0)); self.vert_cw.append(w)
+
+        # -- Output --
+        of = ttk.LabelFrame(main, text="输出设置", padding=8)
+        of.pack(fill=tk.X, pady=(0, 8))
+        or1 = ttk.Frame(of)
+        or1.pack(fill=tk.X, pady=2)
+        ttk.Label(or1, text="当前次数:").pack(side=tk.LEFT)
+        self.vert_count_lbl = ttk.Label(or1, text=f"第 {self.count} 次", font=("", 10, "bold"))
+        self.vert_count_lbl.pack(side=tk.LEFT, padx=(5, 20))
+        ttk.Label(or1, text="总题数:").pack(side=tk.LEFT)
+        ttk.Spinbox(or1, textvariable=self.vert_total, from_=4, to=200, increment=4, width=6).pack(side=tk.LEFT)
+
+        or2 = ttk.Frame(of)
+        or2.pack(fill=tk.X, pady=2)
+        ttk.Label(or2, text="保存到:").pack(side=tk.LEFT)
+        ttk.Entry(or2, textvariable=self.output_dir).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5)
+        ttk.Button(or2, text="浏览...", command=self._browse_dir).pack(side=tk.RIGHT)
+
+        # -- Preview --
+        pvf = ttk.LabelFrame(main, text="预览", padding=8)
+        pvf.pack(fill=tk.X, pady=(0, 10))
+        prev_row = ttk.Frame(pvf)
+        prev_row.pack()
+        for i in range(4):
+            ttk.Label(prev_row, textvariable=self.vert_preview[i], width=20, anchor=tk.CENTER, relief=tk.GROOVE).pack(side=tk.LEFT, padx=2)
+
+        # -- Buttons --
+        bf = ttk.Frame(main)
+        bf.pack(pady=5)
+        ttk.Button(bf, text="刷新预览", command=self._refresh_preview).pack(side=tk.LEFT, padx=5)
+        ttk.Button(bf, text="生成 Word 文档", command=self._generate).pack(side=tk.LEFT, padx=5)
+        ttk.Button(bf, text="打印", command=self._print).pack(side=tk.LEFT, padx=5)
+
+        # Traces & init
+        self._setup_vert_traces()
+        self._on_vert_diff()
+
+    def _setup_vert_traces(self):
+        vars_ = [
+            self.vert_diff, self.vert_add_en, self.vert_sub_en,
+            self.vert_min_digits, self.vert_max_digits,
+            self.vert_add_carry, self.vert_sub_borrow,
+            self.vert_total,
+        ]
+        for v in vars_:
+            v.trace_add("write", lambda *_: self._on_vert_param())
+
+    def _on_vert_param(self):
+        if self._updating:
+            return
+        self._refresh_preview()
+
+    def _on_vert_diff(self):
+        self._updating = True
+        d = self.vert_diff.get()
+        if d in VERTICAL_PRESETS:
+            p = VERTICAL_PRESETS[d]
+            self.vert_min_digits.set(p["min_digits"]); self.vert_max_digits.set(p["max_digits"])
+            self.vert_add_carry.set(p["add_carry"]); self.vert_sub_borrow.set(p["sub_borrow"])
+            self.vert_total.set(p["total_count"])
+            state = "disabled"
+        else:
+            state = "normal"
+        for w in self.vert_cw:
+            w.configure(state=state)
+        self._updating = False
+        self._refresh_preview()
+
+    # ══════════════════════════════════════════════════════════
+    #  Tab switching
+    # ══════════════════════════════════════════════════════════
+
+    def _on_tab_change(self, event=None):
+        tab = self.notebook.index(self.notebook.select())
+        if tab == 0:
+            self.root.title("口算练习生成器 - 口算")
+            config.save_last_mode("oral")
+        else:
+            self.root.title("口算练习生成器 - 笔算")
+            config.save_last_mode("vertical")
+        self._update_count_labels()
+        self._refresh_preview()
+
+    def _update_count_labels(self):
+        self.count = config.get_count()
+        if hasattr(self, 'oral_count_lbl'):
+            self.oral_count_lbl.configure(text=f"第 {self.count} 次")
+        if hasattr(self, 'vert_count_lbl'):
+            self.vert_count_lbl.configure(text=f"第 {self.count} 次")
+
+    # ══════════════════════════════════════════════════════════
+    #  Shared: Params, Preview, Generate, Print
+    # ══════════════════════════════════════════════════════════
+
+    def _is_vertical(self):
+        return self.notebook.index(self.notebook.select()) == 1
 
     def _get_params(self):
-        total = self.total_count.get()
-        # Round down to multiple of 5
-        total = (total // 5) * 5
-        if total < 5:
-            total = 5
-        self.total_count.set(total)
-
-        return {
-            "add_enabled": self.add_enabled.get(),
-            "sub_enabled": self.sub_enabled.get(),
-            "mul_enabled": self.mul_enabled.get(),
-            "add_min": self.add_min.get(),
-            "add_max": self.add_max.get(),
-            "add_carry": self.add_carry.get(),
-            "sub_min": self.sub_min.get(),
-            "sub_max": self.sub_max.get(),
-            "sub_borrow": self.sub_borrow.get(),
-            "mul_a_min": self.mul_a_min.get(),
-            "mul_a_max": self.mul_a_max.get(),
-            "mul_b_min": self.mul_b_min.get(),
-            "mul_b_max": self.mul_b_max.get(),
-            "total_count": total,
-        }
+        if self._is_vertical():
+            total = self.vert_total.get()
+            total = (total // 4) * 4
+            if total < 4:
+                total = 4
+            self.vert_total.set(total)
+            return {
+                "add_enabled": self.vert_add_en.get(),
+                "sub_enabled": self.vert_sub_en.get(),
+                "min_digits": self.vert_min_digits.get(),
+                "max_digits": self.vert_max_digits.get(),
+                "add_carry": self.vert_add_carry.get(),
+                "sub_borrow": self.vert_sub_borrow.get(),
+                "total_count": total,
+            }
+        else:
+            total = self.oral_total.get()
+            total = (total // 5) * 5
+            if total < 5:
+                total = 5
+            self.oral_total.set(total)
+            return {
+                "add_enabled": self.oral_add_en.get(),
+                "sub_enabled": self.oral_sub_en.get(),
+                "mul_enabled": self.oral_mul_en.get(),
+                "add_min": self.oral_add_min.get(),
+                "add_max": self.oral_add_max.get(),
+                "add_carry": self.oral_add_carry.get(),
+                "sub_min": self.oral_sub_min.get(),
+                "sub_max": self.oral_sub_max.get(),
+                "sub_borrow": self.oral_sub_borrow.get(),
+                "mul_a_min": self.oral_mul_a_min.get(),
+                "mul_a_max": self.oral_mul_a_max.get(),
+                "mul_b_min": self.oral_mul_b_min.get(),
+                "mul_b_max": self.oral_mul_b_max.get(),
+                "total_count": total,
+            }
 
     def _refresh_preview(self):
         params = self._get_params()
-        # Generate a small batch for preview
-        preview_params = dict(params)
-        preview_params["total_count"] = 10
-        problems = generator.generate_problems(preview_params)
+        is_vert = self._is_vertical()
+        preview_n = 4 if is_vert else 10
+        preview_vars = self.vert_preview if is_vert else self.oral_preview
 
-        for i in range(10):
+        preview_params = dict(params)
+        preview_params["total_count"] = preview_n
+
+        if is_vert:
+            problems = generator.generate_vertical_problems(preview_params)
+        else:
+            problems = generator.generate_problems(preview_params)
+
+        for i in range(preview_n):
             if i < len(problems):
                 p = problems[i]
-                self.preview_vars[i].set(f"{p['a']} {p['op']} {p['b']} =")
+                preview_vars[i].set(f"{p['a']} {p['op']} {p['b']} =")
             else:
-                self.preview_vars[i].set("")
+                preview_vars[i].set("")
 
-    # ── Generate ───────────────────────────────────────────
+    # ── Toast ──
 
     def _show_toast(self, title, message, is_error=False):
-        """Show a popup that auto-closes after 2 seconds."""
         win = tk.Toplevel(self.root)
         win.title(title)
         win.resizable(False, False)
         win.transient(self.root)
         win.grab_set()
-
-        # Position in center of parent
         win.update_idletasks()
         pw, ph = self.root.winfo_width(), self.root.winfo_height()
         px, py = self.root.winfo_x(), self.root.winfo_y()
@@ -312,15 +451,28 @@ class App:
         x = px + (pw - ww) // 2
         y = py + (ph - wh) // 2
         win.geometry(f"{ww}x{wh}+{x}+{y}")
-
         fg = "#c00" if is_error else "#333"
         ttk.Label(win, text=message, wraplength=280, foreground=fg).pack(expand=True)
-
         win.after(2000, win.destroy)
+
+    # ── Browse ──
+
+    def _browse_dir(self):
+        path = filedialog.askdirectory(initialdir=self.output_dir.get())
+        if path:
+            self.output_dir.set(path)
+            config.save_output_dir(path)
+
+    # ── Generate ──
 
     def _generate(self):
         params = self._get_params()
-        problems = generator.generate_problems(params)
+        is_vert = self._is_vertical()
+
+        if is_vert:
+            problems = generator.generate_vertical_problems(params)
+        else:
+            problems = generator.generate_problems(params)
 
         if not problems:
             self._show_toast("提示", "请至少选择一种题型。", is_error=True)
@@ -328,52 +480,65 @@ class App:
 
         output_path = self.output_dir.get()
         if not os.path.isdir(output_path):
-            self._show_toast("错误", f"输出目录不存在:\n{output_path}", is_error=True)
+            self._show_toast("错误", "输出目录不存在", is_error=True)
             return
 
-        # Increment count
         new_count = config.increment_count()
         self.count = new_count
-        self.count_label.configure(text=f"第 {new_count} 次")
+        self._update_count_labels()
 
-        # Save params
         save_params = dict(params)
-        save_params["difficulty"] = self.difficulty.get()
-        config.save_last_params(save_params)
+        save_params["difficulty"] = self.vert_diff.get() if is_vert else self.oral_diff.get()
+        if is_vert:
+            config.save_vertical_params(save_params)
+        else:
+            config.save_oral_params(save_params)
         config.save_output_dir(output_path)
 
-        # Write docx
         try:
-            full_path = docx_writer.write_docx(problems, output_path, new_count)
+            if is_vert:
+                full_path = docx_writer.write_vertical_docx(problems, output_path, new_count)
+            else:
+                full_path = docx_writer.write_docx(problems, output_path, new_count)
             self._show_toast("生成成功", "文件已保存")
         except Exception as e:
             self._show_toast("生成失败", str(e), is_error=True)
 
+    # ── Print ──
+
     def _print(self):
         params = self._get_params()
-        problems = generator.generate_problems(params)
+        is_vert = self._is_vertical()
+
+        if is_vert:
+            problems = generator.generate_vertical_problems(params)
+        else:
+            problems = generator.generate_problems(params)
 
         if not problems:
             self._show_toast("提示", "请至少选择一种题型。", is_error=True)
             return
 
-        # Increment count
         new_count = config.increment_count()
         self.count = new_count
-        self.count_label.configure(text=f"第 {new_count} 次")
+        self._update_count_labels()
 
-        # Save params
         save_params = dict(params)
-        save_params["difficulty"] = self.difficulty.get()
-        config.save_last_params(save_params)
+        save_params["difficulty"] = self.vert_diff.get() if is_vert else self.oral_diff.get()
+        if is_vert:
+            config.save_vertical_params(save_params)
+        else:
+            config.save_oral_params(save_params)
 
-        # Save to output dir and print
         output_path = self.output_dir.get()
         if not os.path.isdir(output_path):
             output_path = tempfile.gettempdir()
 
         try:
-            full_path = docx_writer.write_docx(problems, output_path, new_count)
+            if is_vert:
+                full_path = docx_writer.write_vertical_docx(problems, output_path, new_count)
+            else:
+                full_path = docx_writer.write_docx(problems, output_path, new_count)
             config.save_output_dir(output_path)
             os.startfile(full_path, "print")
             self._show_toast("打印", "已发送到打印机")

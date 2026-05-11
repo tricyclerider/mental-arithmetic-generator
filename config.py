@@ -5,7 +5,9 @@ CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.j
 
 DEFAULT_CONFIG = {
     "generation_count": 0,
-    "last_params": {
+    "output_dir": os.path.expanduser("~/Desktop"),
+    "last_mode": "oral",
+    "oral_params": {
         "difficulty": "medium",
         "add_enabled": True,
         "sub_enabled": True,
@@ -22,14 +24,28 @@ DEFAULT_CONFIG = {
         "mul_b_max": 9,
         "total_count": 100,
     },
-    "output_dir": os.path.expanduser("~/Desktop"),
+    "vertical_params": {
+        "difficulty": "digits3",
+        "add_enabled": True,
+        "sub_enabled": True,
+        "min_digits": 3,
+        "max_digits": 3,
+        "add_carry": True,
+        "sub_borrow": True,
+        "total_count": 32,
+    },
 }
 
 
 def load_config():
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            cfg = json.load(f)
+        # Migrate old format
+        if "last_params" in cfg and "oral_params" not in cfg:
+            cfg["oral_params"] = cfg.pop("last_params")
+            save_config(cfg)
+        return cfg
     return dict(DEFAULT_CONFIG)
 
 
@@ -39,8 +55,7 @@ def save_config(config):
 
 
 def get_count():
-    cfg = load_config()
-    return cfg.get("generation_count", 0)
+    return load_config().get("generation_count", 0)
 
 
 def increment_count():
@@ -50,23 +65,49 @@ def increment_count():
     return cfg["generation_count"]
 
 
-def save_last_params(params):
-    cfg = load_config()
-    cfg["last_params"] = params
-    save_config(cfg)
-
-
-def load_last_params():
-    cfg = load_config()
-    return cfg.get("last_params", dict(DEFAULT_CONFIG["last_params"]))
-
-
 def get_output_dir():
-    cfg = load_config()
-    return cfg.get("output_dir", DEFAULT_CONFIG["output_dir"])
+    return load_config().get("output_dir", DEFAULT_CONFIG["output_dir"])
 
 
 def save_output_dir(path):
     cfg = load_config()
     cfg["output_dir"] = path
     save_config(cfg)
+
+
+# -- Oral params --
+
+def save_oral_params(params):
+    cfg = load_config()
+    cfg["oral_params"] = params
+    save_config(cfg)
+
+
+def load_oral_params():
+    cfg = load_config()
+    return cfg.get("oral_params", dict(DEFAULT_CONFIG["oral_params"]))
+
+
+# -- Vertical params --
+
+def save_vertical_params(params):
+    cfg = load_config()
+    cfg["vertical_params"] = params
+    save_config(cfg)
+
+
+def load_vertical_params():
+    cfg = load_config()
+    return cfg.get("vertical_params", dict(DEFAULT_CONFIG["vertical_params"]))
+
+
+# -- Last mode --
+
+def save_last_mode(mode):
+    cfg = load_config()
+    cfg["last_mode"] = mode
+    save_config(cfg)
+
+
+def get_last_mode():
+    return load_config().get("last_mode", DEFAULT_CONFIG["last_mode"])
